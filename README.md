@@ -1,4 +1,4 @@
-<img width="3200" height="2000" alt="image" src="https://github.com/user-attachments/assets/79854b38-abe9-4af3-a2a5-25846c95c2cd" />
+<img src="./jellyfish.gif" alt="ASCII Jellyfish" width="100%" />
 
 # ASCII Jellyfish Abyss
 
