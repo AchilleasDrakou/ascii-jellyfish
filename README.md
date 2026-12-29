@@ -2,11 +2,14 @@
 
 # ASCII Jellyfish Abyss
 
-An animated deep-sea scene drawn with ASCII glyphs on Canvas 2D: drifting
+An animated deep-sea scene drawn with ASCII glyphs on WebGL2 or Canvas 2D: drifting
 bioluminescent jellyfish and falling marine snow on near-black water.
 
 - Zero dependencies, zero build step. One ES module.
 - Calm by design: capped at about 30 fps, device pixel ratio capped at 1.5.
+- Light on the CPU: the whole scene is one instanced WebGL2 draw call, and a timer sleeps
+  between frames. Without a GPU (no WebGL2, SwiftShader, llvmpipe) it draws the same
+  picture with Canvas 2D, which is far cheaper there.
 - No mouse or pointer tracking.
 - Pauses when the tab is hidden (Page Visibility API) or the canvas is scrolled out of view.
 - Draws a single still frame when the user prefers reduced motion, with no animation loop.
