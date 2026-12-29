@@ -160,6 +160,39 @@ function makeHaloStrip(palette) {
   return c;
 }
 
+// One canvas per glyph: drawing a whole small image costs less than cutting it out of the atlas.
+function sliceTiles(tiles, size) {
+  return Array.from({ length: tiles.height / size }, (_, row) =>
+    Array.from({ length: SHADES }, (_, col) => {
+      const cell = document.createElement("canvas");
+      cell.width = size;
+      cell.height = size;
+      cell.getContext("2d").drawImage(tiles, -col * size, -row * size);
+      return cell;
+    }),
+  );
+}
+
+// The same water and grid as the CSS background, for a canvas that hides it.
+function makeBackdrop(palette, grid, width, height, size) {
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext("2d");
+  const water = ctx.createLinearGradient(0, 0, 0, height);
+  water.addColorStop(0, rgba(palette.waterTop, 1));
+  water.addColorStop(1, rgba(palette.waterBottom, 1));
+  ctx.fillStyle = water;
+  ctx.fillRect(0, 0, width, height);
+  if (grid) {
+    // One alpha step above the CSS grid, which browsers round up more than canvas fills.
+    ctx.fillStyle = "#9bbcea0a";
+    for (let y = 0; y < height; y += size) ctx.fillRect(0, y, width, 1);
+    for (let x = 0; x < width; x += size) ctx.fillRect(x, 0, 1, height);
+  }
+  return c;
+}
+
 function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
   if (!shader) return null;
@@ -309,10 +342,16 @@ export class JellyfishAbyss {
     this.grid = options.grid ?? true;
     this.maxSnow = options.maxSnow ?? MAX_SNOW;
     // A canvas keeps its first context type, so a remount must accept the one it already has.
-    this.ctx = hasHardwareWebGL() ? null : canvas.getContext("2d");
+    // At 1x an opaque canvas can draw the water and grid itself, which spares a software compositor
+    // from blending two full layers. At other scales only CSS draws the grid lines exactly.
+    const alpha = (window.devicePixelRatio || 1) !== 1;
+    this.ctx = hasHardwareWebGL() ? null : canvas.getContext("2d", { alpha });
     this.glState = this.ctx ? null : createWebGLRenderer(canvas, this.palette);
     if (!this.glState) this.ctx ??= canvas.getContext("2d");
     if (!this.glState && !this.ctx) throw new Error("Canvas 2D is unavailable");
+    this.opaque = this.ctx?.getContextAttributes().alpha === false;
+    this.cells = null;
+    this.backdrop = null;
     this.halos = this.glState ? null : makeHaloStrip(this.palette);
     this.cols = 0;
     this.rows = 0;
@@ -375,6 +414,8 @@ export class JellyfishAbyss {
     const size = Math.round(CELL * Math.min(MAX_DPR, window.devicePixelRatio || 1));
     if (!this.tiles || size !== this.tiles.width / SHADES) {
       this.tiles = makeTiles(this.palette, size);
+      if (this.ctx) this.cells = sliceTiles(this.tiles, size);
+      this.backdrop = null;
       if (this.glState && !this.glState.lost) {
         uploadTexture(this.glState.gl, 0, this.glState.tileTex, this.tiles);
       }
@@ -388,6 +429,9 @@ export class JellyfishAbyss {
     if (resized) {
       this.canvas.width = nextW;
       this.canvas.height = nextH;
+    }
+    if (this.opaque && (resized || !this.backdrop)) {
+      this.backdrop = makeBackdrop(this.palette, this.grid, nextW, nextH, size);
     }
     if (this.glState && !this.glState.lost) {
       const { gl, uViewport } = this.glState;
@@ -465,6 +509,8 @@ export class JellyfishAbyss {
     }
     this.glState = null;
     this.tiles = null;
+    this.cells = null;
+    this.backdrop = null;
     this.halos = null;
     this.jellies = [];
     this.flakes = [];
@@ -566,18 +612,19 @@ export class JellyfishAbyss {
       this.drawWebGL();
       return;
     }
-    const { ctx, palette, tiles } = this;
+    const { ctx, palette } = this;
     const size = this.tileSize;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    const snowSy = palette.bells.length * size;
+    if (this.backdrop) ctx.drawImage(this.backdrop, 0, 0);
+    else ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const snow = this.cells[palette.bells.length];
     const snowOffset = this.snowOffset;
     for (const f of this.flakes) {
       const x = Math.round(f.x);
       const y = Math.round(f.y);
       if (x < 0 || x >= this.cols || y < 0 || y >= this.rows) continue;
       ctx.globalAlpha = f.depth * palette.snowAlpha;
-      ctx.drawImage(tiles, f.glyph * size, snowSy, size, size, x * size, y * size - snowOffset, size, size);
+      ctx.drawImage(snow[f.glyph], x * size, y * size - snowOffset);
     }
     ctx.globalAlpha = 1;
     for (const j of this.jellies) this.drawJelly(j);
@@ -623,17 +670,7 @@ export class JellyfishAbyss {
       this.pushQuad(x * size, y * size, size, size, u0, this.tileRowV0, u0 + this.tileInvCols, this.tileRowV1, 1);
       return;
     }
-    this.ctx.drawImage(
-      this.tiles,
-      shade * size,
-      this.tileRow * size,
-      size,
-      size,
-      x * size,
-      y * size,
-      size,
-      size,
-    );
+    this.ctx.drawImage(this.cells[this.tileRow][shade], x * size, y * size);
   }
 
   drawJelly(j) {
